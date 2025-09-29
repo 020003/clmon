@@ -1,0 +1,520 @@
+# GPU Cluster Monitor - Implementation Roadmap & Service Specifications
+
+## Development Team Structure
+
+### Team Allocation (Parallel Development)
+- **Team A**: Core Platform Services (2-3 developers)
+- **Team B**: Data Collection Adapters (2-3 developers)  
+- **Team C**: Frontend & Visualization (2-3 developers)
+- **Team D**: ML & Analytics Services (2 developers)
+- **Team E**: Infrastructure & DevOps (2 developers)
+
+## Sprint Planning (2-week sprints)
+
+### Sprint 0: Foundation (Weeks 1-2)
+**All Teams**
+- Repository setup with monorepo structure
+- CI/CD pipeline configuration
+- Development environment setup (Docker Compose)
+- API contract definitions (OpenAPI specs)
+
+### Sprints 1-3: Core Services Development (Weeks 3-8)
+
+#### Team A: Core Platform Services
+
+**Service 1: Auth Service**
+```python
+# auth_service/main.py structure
+FastAPI service with:
+- /auth/login (OAuth2, LDAP)
+- /auth/refresh
+- /users/manage (CRUD)
+- /roles/manage (RBAC)
+- JWT token management
+Database: PostgreSQL
+```
+
+**Service 2: Cluster Registry Service**
+```python
+# cluster_registry/main.py structure
+FastAPI service with:
+- /clusters (CRUD operations)
+- /clusters/{id}/config
+- /clusters/{id}/health
+- /clusters/{id}/topology
+Database: PostgreSQL
+```
+
+**Service 3: Configuration Service**
+```python
+# config_service/main.py structure
+FastAPI service with:
+- /config/global
+- /config/cluster/{id}
+- /config/features (feature flags)
+- /config/templates
+Database: PostgreSQL
+```
+
+#### Team B: Data Collection Adapters
+
+**Adapter 1: Slurm Adapter**
+```python
+# adapters/slurm/collector.py
+Components:
+- Slurm REST API client
+- Command-line interface (sacct, squeue, sinfo)
+- Metric transformer to OpenTelemetry
+- Job state tracker
+- Resource utilization calculator
+```
+
+**Adapter 2: Baremetal Adapter**
+```python
+# adapters/baremetal/collector.py
+Components:
+- SSH connection manager
+- IPMI interface
+- nvidia-smi parser
+- rocm-smi parser
+- Custom metric collectors
+- Topology discovery engine
+```
+
+**Adapter 3: Ollama/vLLM Adapter**
+```python
+# adapters/llm/collector.py
+Components:
+- Ollama API client
+- vLLM metrics endpoint client
+- Model performance tracker
+- Inference request monitor
+- Token throughput calculator
+```
+
+#### Team C: Frontend Foundation
+
+**Frontend Core**
+```typescript
+// React + TypeScript structure
+src/
+  components/
+    Dashboard/
+    ClusterView/
+    JobMonitor/
+    TopologyMap/  // 2D visualization
+  services/
+    api/
+    websocket/
+  stores/
+    auth/
+    clusters/
+    metrics/
+```
+
+### Sprints 4-6: Data Pipeline & Storage (Weeks 9-14)
+
+#### Team A: Data Services
+
+**Service 4: Metrics Aggregation Service**
+```python
+# metrics_service/main.py
+FastAPI + AsyncIO service with:
+- /metrics/ingest (OpenTelemetry receiver)
+- /metrics/query (time-series queries)
+- /metrics/aggregate (rollups)
+- Real-time streaming via WebSocket
+Database: TimescaleDB + Redis
+```
+
+**Service 5: Job Tracking Service**
+```python
+# job_service/main.py
+FastAPI service with:
+- /jobs/track
+- /jobs/history
+- /jobs/analytics
+- /jobs/costs
+Background tasks with Celery
+Database: PostgreSQL
+```
+
+#### Team B: Advanced Adapters
+
+**Adapter 4: Python Script Monitor**
+```python
+# adapters/python/monitor.py
+Components:
+- Process discovery (psutil)
+- Resource tracking
+- Custom metric extraction
+- Log parsing
+- Distributed tracing integration
+```
+
+**Adapter 5: GPU Vendor Adapters**
+```python
+# adapters/gpu/nvidia_dcgm.py
+# adapters/gpu/amd_rocm.py
+Components:
+- DCGM Python bindings
+- ROCm SMI integration
+- Metric standardization
+- Error detection
+- Performance counters
+```
+
+#### Team C: Advanced UI Components
+
+```typescript
+// Advanced components
+components/
+  ResourceScheduler/
+    CalendarView/
+    RecommendationPanel/
+  TopologyVisualizer/
+    InterconnectHeatmap/
+    NodeGraph/
+  JobAnalytics/
+    CostAnalysis/
+    PerformanceComparison/
+```
+
+### Sprints 7-9: Intelligence Layer (Weeks 15-20)
+
+#### Team D: ML Services
+
+**Service 6: Scheduling Intelligence Service**
+```python
+# scheduling_ml/main.py
+FastAPI + TensorFlow/PyTorch service:
+- /predict/availability
+- /recommend/schedule
+- /optimize/resources
+- /train/model (per-organization)
+Models:
+- LSTM for time-series prediction
+- Random Forest for job duration estimation
+- Reinforcement Learning for optimization
+```
+
+**Service 7: Anomaly Detection Service**
+```python
+# anomaly_service/main.py
+Components:
+- Real-time anomaly detection
+- Pattern recognition
+- Threshold learning
+- Alert correlation
+```
+
+#### Team A & B: Integration Layer
+
+**Service 8: Alert Service**
+```python
+# alert_service/main.py
+FastAPI service with:
+- /alerts/rules (CRUD)
+- /alerts/trigger
+- /alerts/history
+- Notification channels (Email, Slack, Teams)
+```
+
+**Service 9: API Gateway**
+```python
+# gateway/main.py
+Kong/FastAPI Gateway:
+- Request routing
+- Rate limiting
+- API versioning
+- Request/Response transformation
+- WebSocket proxy
+```
+
+### Sprints 10-12: Production Readiness (Weeks 21-26)
+
+#### Team E: Infrastructure & Operations
+
+**Infrastructure Components**
+```yaml
+# k8s/helm/values.yaml
+Components to deploy:
+- Service mesh (Istio optional)
+- Observability stack (OpenTelemetry Collector)
+- Backup solution (Velero)
+- Secret management (Vault)
+- Load balancers
+- Persistent storage (Rook/Ceph)
+```
+
+**Monitoring & Operations**
+```yaml
+# Self-monitoring
+- Prometheus for service metrics
+- Grafana for operational dashboards
+- ELK for log aggregation
+- PagerDuty integration
+```
+
+## Detailed Service Specifications
+
+### 1. Slurm Adapter Deep Dive
+```python
+# adapters/slurm/main.py
+
+from fastapi import FastAPI
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+import asyncio
+import subprocess
+from opentelemetry import metrics
+from opentelemetry.exporter.otlp.proto.grpc import metrics_exporter
+
+class SlurmCollector:
+    def __init__(self):
+        self.scheduler = AsyncIOScheduler()
+        self.metrics_exporter = self._setup_otel()
+    
+    async def collect_job_metrics(self):
+        """Collect job metrics from sacct"""
+        cmd = "sacct -a -X -P -o JobID,State,AllocCPUs,AllocNodes,AllocGRES"
+        result = await self._run_command(cmd)
+        return self._parse_sacct_output(result)
+    
+    async def collect_node_metrics(self):
+        """Collect node metrics from sinfo"""
+        cmd = "sinfo -N -o '%N %C %G %m %e %t'"
+        result = await self._run_command(cmd)
+        return self._parse_sinfo_output(result)
+    
+    async def collect_gpu_metrics(self):
+        """Collect GPU allocation from squeue"""
+        cmd = "squeue -o '%i %u %T %M %l %D %C %b'"
+        result = await self._run_command(cmd)
+        return self._parse_gpu_allocation(result)
+```
+
+### 2. Scheduling ML Service Deep Dive
+```python
+# scheduling_ml/models/predictor.py
+
+import tensorflow as tf
+from sklearn.ensemble import RandomForestRegressor
+import numpy as np
+
+class ResourcePredictor:
+    def __init__(self, org_id: str):
+        self.org_id = org_id
+        self.availability_model = self._load_or_create_lstm()
+        self.duration_model = RandomForestRegressor()
+    
+    def _load_or_create_lstm(self):
+        """Create LSTM for availability prediction"""
+        model = tf.keras.Sequential([
+            tf.keras.layers.LSTM(128, return_sequences=True),
+            tf.keras.layers.LSTM(64),
+            tf.keras.layers.Dense(32),
+            tf.keras.layers.Dense(1)
+        ])
+        return model
+    
+    def predict_availability(self, 
+                           cluster_id: str, 
+                           resource_type: str,
+                           time_window: int) -> dict:
+        """Predict resource availability for next N hours"""
+        historical_data = self._fetch_historical_data(cluster_id)
+        features = self._extract_features(historical_data)
+        prediction = self.availability_model.predict(features)
+        return {
+            "cluster_id": cluster_id,
+            "predictions": prediction.tolist(),
+            "confidence": self._calculate_confidence(prediction)
+        }
+    
+    def recommend_schedule(self, job_requirements: dict) -> dict:
+        """Recommend optimal scheduling time"""
+        available_slots = self._find_available_slots(job_requirements)
+        ranked_slots = self._rank_by_efficiency(available_slots)
+        return {
+            "recommended_slots": ranked_slots[:3],
+            "reasoning": self._generate_explanation(ranked_slots[0])
+        }
+```
+
+### 3. Frontend Architecture Detail
+```typescript
+// src/services/api/client.ts
+
+import { QueryClient } from '@tanstack/react-query';
+import axios from 'axios';
+
+class APIClient {
+  private client = axios.create({
+    baseURL: process.env.REACT_APP_API_URL,
+    timeout: 10000,
+  });
+
+  // Cluster operations
+  async getClusters() {
+    return this.client.get('/clusters');
+  }
+
+  async getClusterTopology(clusterId: string) {
+    return this.client.get(`/clusters/${clusterId}/topology`);
+  }
+
+  // Real-time metrics
+  connectMetricsStream(clusterId: string) {
+    const ws = new WebSocket(
+      `${process.env.REACT_APP_WS_URL}/metrics/${clusterId}`
+    );
+    return ws;
+  }
+
+  // Job tracking
+  async getJobs(filters: JobFilters) {
+    return this.client.post('/jobs/query', filters);
+  }
+
+  // Scheduling
+  async getScheduleRecommendation(requirements: JobRequirements) {
+    return this.client.post('/scheduling/recommend', requirements);
+  }
+}
+
+// src/components/TopologyVisualizer/InterconnectHeatmap.tsx
+
+import React from 'react';
+import * as d3 from 'd3';
+
+export const InterconnectHeatmap: React.FC<{data: TopologyData}> = ({data}) => {
+  React.useEffect(() => {
+    const svg = d3.select('#heatmap');
+    
+    // Create 2D heatmap for GPU interconnects
+    const colorScale = d3.scaleSequential()
+      .domain([0, 100])
+      .interpolator(d3.interpolateRdYlGn);
+    
+    // Draw interconnect bandwidth as heatmap
+    svg.selectAll('rect')
+      .data(data.interconnects)
+      .enter()
+      .append('rect')
+      .attr('x', d => d.source.x * 50)
+      .attr('y', d => d.source.y * 50)
+      .attr('width', 45)
+      .attr('height', 45)
+      .attr('fill', d => colorScale(d.bandwidth));
+      
+    // Add GPU node labels
+    svg.selectAll('text')
+      .data(data.gpus)
+      .enter()
+      .append('text')
+      .attr('x', d => d.x * 50 + 22)
+      .attr('y', d => d.y * 50 + 25)
+      .text(d => d.id);
+  }, [data]);
+  
+  return <svg id="heatmap" width="800" height="600" />;
+};
+```
+
+## Testing Strategy Per Service
+
+### Unit Testing Requirements
+```python
+# Example: tests/test_slurm_adapter.py
+import pytest
+from adapters.slurm.collector import SlurmCollector
+
+@pytest.mark.asyncio
+async def test_job_collection():
+    collector = SlurmCollector()
+    metrics = await collector.collect_job_metrics()
+    assert 'jobs' in metrics
+    assert all('job_id' in job for job in metrics['jobs'])
+
+@pytest.fixture
+def mock_slurm_output():
+    return """JobID|State|AllocCPUS|AllocNodes|AllocGRES
+    12345|RUNNING|32|node001|gpu:4"""
+```
+
+### Integration Testing
+```yaml
+# docker-compose.test.yml
+services:
+  slurm_simulator:
+    image: slurm-simulator:latest
+    environment:
+      - MOCK_JOBS=100
+      - MOCK_NODES=10
+      
+  test_runner:
+    build: .
+    command: pytest tests/integration/
+    depends_on:
+      - slurm_simulator
+      - postgres
+      - timescaledb
+      - redis
+```
+
+## Deployment Checklist
+
+### Per Service Deployment
+- [ ] Docker image built and tested
+- [ ] Helm chart created
+- [ ] Service mesh integration configured
+- [ ] Health checks implemented
+- [ ] Metrics exposed to Prometheus
+- [ ] Logging to ELK configured
+- [ ] Resource limits set
+- [ ] Network policies defined
+- [ ] Secrets mounted from Vault
+- [ ] Horizontal Pod Autoscaler configured
+
+### Database Migrations
+```python
+# migrations/alembic/env.py
+from alembic import context
+from sqlalchemy import engine_from_config
+
+def run_migrations_online():
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+    
+    with connectable.connect() as connection:
+        context.configure(
+            connection=connection, 
+            target_metadata=target_metadata
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+```
+
+## Performance Benchmarks
+
+### Target Metrics Per Service
+| Service | Metric | Target | Test Method |
+|---------|--------|--------|-------------|
+| Metrics Aggregation | Ingestion Rate | 1M metrics/sec | Load test with Locust |
+| API Gateway | Request Latency | <50ms p99 | K6 performance test |
+| Scheduling ML | Prediction Time | <500ms | Unit test with timer |
+| Frontend | Initial Load | <2s | Lighthouse CI |
+| WebSocket | Concurrent Connections | 10,000 | Artillery.io test |
+
+## Code Review Checklist
+- [ ] Service follows microservice boundaries
+- [ ] API contracts match OpenAPI spec
+- [ ] Error handling comprehensive
+- [ ] Logging structured (JSON)
+- [ ] Metrics exposed
+- [ ] Tests achieve 80% coverage
+- [ ] Documentation updated
+- [ ] Security scan passed (Snyk/Trivy)
